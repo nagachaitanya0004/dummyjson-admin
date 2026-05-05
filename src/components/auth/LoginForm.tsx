@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useRef } from 'react';
 import { useRouter } from 'next/navigation';
+import { useSession, signIn } from 'next-auth/react';
 import { useForm } from 'react-hook-form';
 import { zodResolver } from '@hookform/resolvers/zod';
 import { z } from 'zod';
@@ -23,7 +24,6 @@ import LockOutlinedIcon from '@mui/icons-material/LockOutlined';
 import PersonIcon from '@mui/icons-material/Person';
 import Visibility from '@mui/icons-material/Visibility';
 import VisibilityOff from '@mui/icons-material/VisibilityOff';
-import { useAuthStore } from '@/store/authStore';
 
 // Shake animation for error state
 const shake = keyframes`
@@ -42,19 +42,17 @@ type LoginFormData = z.infer<typeof loginSchema>;
 
 export default function LoginForm() {
   const router = useRouter();
+  const { data: session, status } = useSession();
   const [showPassword, setShowPassword] = useState(false);
-  const [hasError, setHasError] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [isLoading, setIsLoading] = useState(false);
   const usernameRef = useRef<HTMLInputElement>(null);
-
-  // Zustand store
-  const { login, isLoading, error, isAuthenticated, clearError } = useAuthStore();
 
   // React Hook Form
   const {
     register,
     handleSubmit,
     formState: { errors },
-    watch,
   } = useForm<LoginFormData>({
     resolver: zodResolver(loginSchema),
     defaultValues: {
@@ -63,43 +61,38 @@ export default function LoginForm() {
     },
   });
 
-  // Watch form changes to clear errors
-  const formValues = watch();
-  useEffect(() => {
-    if (error) {
-      clearError();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [formValues.username, formValues.password]);
-
   // Redirect if already authenticated
   useEffect(() => {
-    if (isAuthenticated) {
+    if (status === 'authenticated' && session) {
       router.push('/dashboard');
     }
-  }, [isAuthenticated, router]);
+  }, [status, session, router]);
 
   // Focus username field on mount
   useEffect(() => {
     usernameRef.current?.focus();
   }, []);
 
-  // Trigger shake animation on error
-  useEffect(() => {
-    if (error) {
-      setHasError(true);
-      const timer = setTimeout(() => setHasError(false), 600);
-      return () => clearTimeout(timer);
-    }
-  }, [error]);
-
   // Form submission
   const onSubmit = async (data: LoginFormData) => {
+    setIsLoading(true);
+    setError(null);
+
     try {
-      await login(data.username, data.password);
-      // Success handled by useEffect watching isAuthenticated
+      const result = await signIn('credentials', {
+        username: data.username,
+        password: data.password,
+        redirect: false,
+      });
+
+      if (!result?.ok) {
+        setError(result?.error || 'Invalid username or password. Please try again.');
+      }
+      // Success handled by useEffect watching session status
     } catch {
-      // Error handled by store
+      setError('An error occurred. Please try again.');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -141,7 +134,7 @@ export default function LoginForm() {
           backgroundColor: 'rgba(255, 255, 255, 0.95)',
           position: 'relative',
           zIndex: 1,
-          animation: hasError ? `${shake} 0.6s` : 'none',
+          animation: error ? `${shake} 0.6s` : 'none',
         }}
       >
         <CardContent sx={{ p: 5 }}>
